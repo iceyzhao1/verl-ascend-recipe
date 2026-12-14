@@ -8,6 +8,8 @@ The exporter and vLLM activation path share the same forward rotation.
 One real eight-device Qwen3/GSM8K step completed with finite nonzero gradients;
 see [validation results and limits](VALIDATION.md).
 
+中文改动说明：[这次 RHT 是怎么改进去的](IMPLEMENTATION.zh-CN.md)。
+
 ## Scope
 
 - E4M3, block size 32, JIT quantization; low-precision AllGather must be off.
