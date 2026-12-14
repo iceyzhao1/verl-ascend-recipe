@@ -10,6 +10,8 @@ The exporter and vLLM activation path share the same forward rotation.
 - E4M3, block size 32, JIT quantization; low-precision AllGather must be off.
 - `A5_RHT_ENABLE=1` opts in; without it the installed hooks use the original path.
 - `A5_RHT_TARGETS=fprop,dgrad,wgrad` selects rotations independently.
+- The initial opt-in is process-wide: converted Reference modules also use
+  forward RHT. There is no separate per-role switch in this reference version.
 - MoE Wgrad pads and rotates paired token segments **within each expert**.
 - RHT matrices use the historical CPU generator, normalized Hadamard and column
   sign multiplication. Rotation computes in FP32, then returns the input dtype.
@@ -80,3 +82,13 @@ reference choices. They can add memory traffic, host synchronization and latency
 No end-to-end speedup or accuracy benefit is claimed. Scaling/rounding and
 training-versus-rollout numerical parity must be checked on the target stack.
 Existing intermittent device/runtime faults remain separate from RHT validation.
+
+### First NPU reference checks
+
+On the pinned A5 stack, Dense Fprop/Dgrad/Wgrad relative L2 errors against
+independent FP32 dequantized-product references were 0.0016324 / 0.0016302 /
+0.0016507. Three-expert GMM comparisons (including an empty expert and token
+tails) matched separate per-expert Dense computations in all three paths.
+CPU coordinate checks and exporter/rollout hook checks passed. Full-model
+rollout/training validation is recorded separately and is not implied by these
+single-layer results.
