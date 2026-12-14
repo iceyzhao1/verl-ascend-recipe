@@ -38,6 +38,11 @@ ModelSlim expert-template patch. Unknown variants are rejected, not overwritten.
 The existing QKV shard mapping fix is not modified. Existing environment fixes
 and training configuration are preserved.
 
+`dependency-hooks.patch` shows the four dependency edits for review. It is
+generated from the same transforms as `install.py`; use the installer so source
+hash checks and backups are retained. Re-running the installer checks installed
+hashes; restoring archives its manifest so installation can be repeated.
+
 ## Validate before loading a model
 
 ```bash
@@ -64,6 +69,19 @@ stores process-level branch counts on clean interpreter shutdown; forced-killed
 workers may not flush them, so also retain independent worker logs. A final
 weight sync does not prove the next rollout consumes the new weights: validate
 that with another batch before claiming cross-step correctness.
+
+After the supervised run exits, collect its result using the matching Ray
+session log directory (do not mix in logs from earlier runs):
+
+```bash
+python /path/to/this/directory/collect.py --case /path/to/supervised-run \
+  --ray-log-dir /path/to/matching-ray-session/logs
+```
+
+The collector writes `rht-acceptance.json`. It requires a successful exit,
+completed training step, finite nonzero gradient, saved rollout, within-prompt
+reward variation, and execution markers for training, export and generation.
+These checks establish a functional smoke result, not model-quality parity.
 
 ## Roll back
 

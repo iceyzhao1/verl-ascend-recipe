@@ -60,10 +60,22 @@ def main():
    if hashlib.sha256(p.read_bytes()).hexdigest()!=r['after']:raise RuntimeError('Modified after RHT install: '+str(p))
    if hashlib.sha256(backup.read_bytes()).hexdigest()!=r['before']:raise RuntimeError('Backup mismatch')
   for r in state['files']:shutil.copyfile(r['backup'],checked(root/r['name']))
+  manifest.rename(manifest.with_name('rht-install.restored-'+time.strftime('%Y%m%d-%H%M%S')+'.json'))
   print('RHT_HOOKS_RESTORED');return
  if manifest.exists():
   state=json.loads(manifest.read_text())
   if all(hashlib.sha256(checked(root/r['name']).read_bytes()).hexdigest()==r['after'] for r in state['files']):
+   runtime_file=checked(root/'rht-runtime/a5_rht.py')
+   incoming=Path(__file__).with_name('a5_rht.py').read_bytes()
+   desired=hashlib.sha256(incoming).hexdigest()
+   actual=hashlib.sha256(runtime_file.read_bytes()).hexdigest()
+   if actual!=state.get('runtime_sha256',desired):raise RuntimeError('Runtime changed outside installer')
+   if actual!=desired:
+    backup=checked(root/'artifacts'/('rht-runtime-before-'+time.strftime('%Y%m%d-%H%M%S')+'.py'))
+    shutil.copyfile(runtime_file,backup)
+    runtime_file.write_bytes(incoming)
+   state['runtime_sha256']=desired
+   manifest.write_text(json.dumps(state,indent=2))
    print('RHT_HOOKS_ALREADY_INSTALLED');return
   raise RuntimeError('Existing manifest differs; inspect before reinstall')
  edits=[]
@@ -83,6 +95,6 @@ def main():
  # All hashes and syntax have been checked before the first source edit.
  for name,p,old,new in edits:
   temp=checked(p.with_name(p.name+'.rht-tmp'));temp.write_bytes(new);temp.chmod(p.stat().st_mode & 0o777);os.replace(temp,p)
- manifest.write_text(json.dumps({'files':rows,'runtime':str(runtime),'format':'original-coordinates-v1'},indent=2))
+ manifest.write_text(json.dumps({'files':rows,'runtime':str(runtime),'runtime_sha256':hashlib.sha256((runtime/'a5_rht.py').read_bytes()).hexdigest(),'format':'original-coordinates-v1'},indent=2))
  print('RHT_HOOKS_INSTALLED',manifest)
 if __name__=='__main__':main()
