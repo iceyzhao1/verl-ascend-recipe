@@ -5,6 +5,9 @@ Hadamard/sign rotations **before** MXFP8 quantization. Dense and MoE Fprop,
 Dgrad and Wgrad retain real FP8 matmul. Parameters stay in original coordinates.
 The exporter and vLLM activation path share the same forward rotation.
 
+One real eight-device Qwen3/GSM8K step completed with finite nonzero gradients;
+see [validation results and limits](VALIDATION.md).
+
 ## Scope
 
 - E4M3, block size 32, JIT quantization; low-precision AllGather must be off.

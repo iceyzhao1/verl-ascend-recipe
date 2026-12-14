@@ -30,7 +30,7 @@ def main():
  required=['dense_forward','dense_dgrad','dense_wgrad','moe_forward','moe_dgrad','moe_wgrad','export_weight','rollout_linear','rollout_moe_input','rollout_moe_down']
  checks={'exit_zero':rc==0,'step_completed':metrics.get('training/global_step',0)>=1,'finite_nonzero_grad':math.isfinite(norm) and norm>0,'rollout_present':bool(rows),'group_reward_variation':any(max(v)>min(v) for v in groups.values()),'required_branches_seen':all(branches[k]>0 for k in required)}
  selected={k:v for k,v in metrics.items() if k in ['training/global_step','actor/loss','actor/grad_norm','critic/rewards/mean','timing_s/gen','timing_s/update_actor','timing_s/update_weights','timing_s/step']}
- result={'case':str(case),'run':str(run),'exit_code':rc,'metric_line':metric_lines[-1][0] if metric_lines else None,'metrics':selected,'rollout_rows':len(rows),'prompt_groups':len(groups),'reward_variation_groups':sum(max(v)>min(v) for v in groups.values()),'branches':dict(branches),'marker_files':marker_files,'checks':checks,'accepted':all(checks.values())}
+ result={'case':str(case),'run':str(run),'exit_code':rc,'metric_line':metric_lines[-1][0] if metric_lines else None,'metrics':selected,'rollout_rows':len(rows),'nonzero_reward_rows':sum(float(row['score'])!=0 for row in rows),'prompt_groups':len(groups),'reward_variation_groups':sum(max(v)>min(v) for v in groups.values()),'branches':dict(branches),'marker_files':marker_files,'checks':checks,'accepted':all(checks.values())}
  (case/'rht-acceptance.json').write_text(json.dumps(result,indent=2))
  print(json.dumps(result,indent=2))
 if __name__=='__main__':main()
