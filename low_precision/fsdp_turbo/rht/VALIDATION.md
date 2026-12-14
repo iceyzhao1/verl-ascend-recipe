@@ -72,3 +72,50 @@ It also rendered the earlier successful run's 80 real answers (16 prompt groups,
 successful run's records, not outputs from the failed evening repeat. The
 supervisor now generates an offline HTML report from each saved step JSONL,
 without changing the training exit code or reward values.
+
+## Reserved evening retry: pageable host backups — 2026-12-14
+
+The 22:10 reservation first ran with Reference pinned allocation disabled. Both
+Actor and Reference initialized, then vLLM failed in `CaMemAllocator.sleep()` at
+`torch.empty(..., pin_memory=True)` with host-allocation error 207001. This is a
+separate allocation from FSDP's policy, not an external kill.
+
+`install_host_offload.py` adds an opt-in switch for this CaMem backup allocation.
+With `A5_CAMEM_PIN_MEMORY=0`, host backups use ordinary CPU memory; RHT math,
+FP8 operations, weights, CPU offload and rewards are unchanged. The default
+retains pinned allocation. A 64 MiB int32 allocation survived two actual CaMem
+sleep/wake cycles with exact elementwise equality and unpinned host backups.
+The first small probe recreated a pluggable pool and hit a torch_npu allocator
+destructor assertion. The passing probe retained a single pool and explicitly
+exited after its assertions; allocator finalization is not claimed fixed.
+Installer install/repeat/restore/reinstall and refusal to overwrite changed
+source were checked against the actual baseline snapshot.
+
+The subsequent model run `20261214-143223-qwen3-smoke-122122` completed exactly
+one step and exited 0. Its supervisor was `20261214-143206-supervised-rht-122044`.
+Actor and Reference both used `pin_memory=False`; launcher and Ray worker
+environments both supplied the CaMem switch. Other smoke settings were retained.
+
+| Evidence | Result |
+|---|---:|
+| Actor loss | 0.05695616454 |
+| Gradient norm | 0.3508606553 |
+| Saved answers | 80, five per each of 16 prompts |
+| Nonzero original rewards | 48 |
+| Groups with reward variation | 7 of 16 |
+| Generation time | 879.7754 s |
+| Actor update time | 247.4444 s |
+| Step time | 1166.9756 s |
+
+All eight independent training worker logs contain Dense/MoE Fprop, Dgrad and
+Wgrad markers; export and generation markers are present. Local checks verified
+finite loss, finite nonzero gradient, exactly step 1, complete answers in the
+HTML, and downloaded file hashes. The runtime SHA256 remains
+`b5fef8115cbe105e994aab907290b6d07e03c9078711c36a33c10f5c281e1f63`.
+Both this retry's raw JSONL and offline HTML retain their own run identity.
+They and raw logs stay private. Final inspection found all eight devices free
+of computing processes and only base services in the personal container.
+
+This validates the one-step workaround on the recorded stack. It does not
+establish the driver-level cause of pinned allocation failures, allocator
+finalization correctness, multi-step stability, quality parity or a speedup.

@@ -96,9 +96,28 @@ prepared Actor can be selected for Reference with this explicit override:
 ++actor_rollout_ref.ref.fsdp_config.turbo_config.distributed.fsdp_plan.pin_memory=False
 ```
 
-This is a prepared workaround for host pinned-memory allocation, not a proven
-driver fix. The evening retry failed before rollout; this override has not yet
-been validated by another model run. See [validation notes](VALIDATION.md).
+This override passed Actor/Reference initialization in the reserved evening
+retry. It does not control vLLM's separate CaMem sleep backup allocation.
+
+If the traceback instead points to `CaMemAllocator.sleep()` allocating a CPU
+backup with `pin_memory=True`, this pinned stack supports a separate opt-in
+compatibility patch:
+
+```bash
+python /path/to/this/directory/install_host_offload.py --workspace "$WORK_DIR"
+A5_CAMEM_PIN_MEMORY=0 WORK_DIR="$WORK_DIR" bash /path/to/this/directory/run.sh \
+  "$WORK_DIR/launch/launch-a5-qwen3-mxfp8.sh" smoke \
+  ++actor_rollout_ref.ref.fsdp_config.turbo_config.distributed.fsdp_plan.pin_memory=False \
+  '++ray_kwargs.ray_init.runtime_env.env_vars.A5_CAMEM_PIN_MEMORY="0"'
+```
+
+Both the launcher environment and Ray worker environment must receive the
+switch. The patch defaults to upstream pinned allocation unless explicitly
+disabled. It preserves weight backup/restore and CPU offload; only host memory
+allocation changes. It checks the exact supported CaMem source hash and saves
+a backup/manifest. Restore with the same installer plus `--restore` after the
+workload exits. This is a host-allocation workaround, not a proven driver fix
+or an RHT numerical change. See [validation notes](VALIDATION.md).
 
 After the supervised run exits, collect its result using the matching Ray
 session log directory (do not mix in logs from earlier runs):
