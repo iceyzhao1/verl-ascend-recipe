@@ -53,3 +53,22 @@ generated answers are retained in the personal workspace, not published here.
   performance limitations of this reference implementation.
 - The historical intermittent Cumsum/HCCL faults were not reproduced here;
   their underlying causes have not been established or fixed by this result.
+
+## Evening repeat and output viewer — 2026-12-14
+
+A later one-step repeat exited with code 1 during Reference initialization,
+before generation or a training update. The traceback ends at FSDP
+`padded_sharded_param.pin_memory()`, then host allocator
+`aclrtMallocHostWithCfg` with error 207001. This is a recorded host pinned-memory
+allocation failure, not evidence of an external SIGKILL or FP8 matmul failure.
+The driver-level reason remains undetermined. Disabling pinned allocation for
+Reference while retaining CPU offload is prepared as an explicit override; its
+model-level retry is unverified. Other workloads occupied a device after the
+failed run exited, and the user requested keeping them and withholding retry.
+
+`rollout_report.py` was checked for grouping, HTML escaping and source labels.
+It also rendered the earlier successful run's 80 real answers (16 prompt groups,
+38 nonzero rewards, 7 groups with reward variation). These are the earlier
+successful run's records, not outputs from the failed evening repeat. The
+supervisor now generates an offline HTML report from each saved step JSONL,
+without changing the training exit code or reward values.

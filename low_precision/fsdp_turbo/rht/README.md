@@ -75,6 +75,31 @@ workers may not flush them, so also retain independent worker logs. A final
 weight sync does not prove the next rollout consumes the new weights: validate
 that with another batch before claiming cross-step correctness.
 
+The personal base launcher already enables `trainer.rollout_data_dir`. After a
+supervised run, `rollout_report.py` renders each saved `rollouts/<step>.jsonl`
+as `rollouts/<step>.html`. Open the HTML to inspect prompts, complete answers,
+ground truth and original reward scores, grouped by prompt. Reports use no
+external resources and do not rerun inference or alter rewards. The supervisor
+prints the HTML path; report failures do not change the training exit code.
+For a different base launcher, explicitly enable `trainer.rollout_data_dir`.
+
+```bash
+python /path/to/this/directory/rollout_report.py --case /path/to/supervised-run
+```
+
+If Reference initialization fails specifically at FSDP `pin_memory()` with
+`aclrtMallocHostWithCfg` / 207001, the same CPU-offload setting used by the
+prepared Actor can be selected for Reference with this explicit override:
+
+```bash
+# Append to the run.sh invocation; keeps CPU offload, disables pinned allocation.
+++actor_rollout_ref.ref.fsdp_config.turbo_config.distributed.fsdp_plan.pin_memory=False
+```
+
+This is a prepared workaround for host pinned-memory allocation, not a proven
+driver fix. The evening retry failed before rollout; this override has not yet
+been validated by another model run. See [validation notes](VALIDATION.md).
+
 After the supervised run exits, collect its result using the matching Ray
 session log directory (do not mix in logs from earlier runs):
 

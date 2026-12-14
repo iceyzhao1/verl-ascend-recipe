@@ -15,4 +15,9 @@ rc=$?
 set -e
 printf '%s\n' "$rc" > "$case_dir/exit.code"
 printf 'RHT_SUPERVISED_EXIT=%s\n' "$rc"
+if python "$(dirname "$0")/rollout_report.py" --case "$case_dir" > "$case_dir/rollout-report.log" 2>&1; then
+  cat "$case_dir/rollout-report.log"
+else
+  printf 'Rollout report unavailable; see %s/rollout-report.log\n' "$case_dir"
+fi
 exit "$rc"
