@@ -5,13 +5,23 @@ from pathlib import Path
 def main():
  parser=argparse.ArgumentParser();parser.add_argument('--case',required=True);parser.add_argument('--ray-log-dir');args=parser.parse_args()
  case=Path(args.case).resolve()
- raw=(case/'console.log').read_text(errors='replace')
+ if (case/'supervisor.exit').exists():
+  logs=list(case.glob('logs/*/console.log'))
+  if len(logs)!=1 or logs[0].resolve()!=logs[0]:
+   raise RuntimeError('Expected one smoke session log')
+  raw=logs[0].read_text(errors='replace')
+  run=case
+  rc=int((case/'supervisor.exit').read_text())
+  if rc==0 and int((case/'exit.code').read_text())!=0:
+   raise RuntimeError('Supervisor and training exit status disagree')
+ else:
+  raw=(case/'console.log').read_text(errors='replace')
+  outputs=re.findall(r'^Output: (.+)$',raw,re.M)
+  if not outputs:raise RuntimeError('No run Output path found')
+  run=Path(outputs[-1].strip()).resolve()
+  if run.parent!=case.parent:raise RuntimeError('Run must share supervisor parent')
+  rc=int((case/'exit.code').read_text()) if (case/'exit.code').exists() else None
  lines=re.sub(r'\x1b\[[0-9;]*[A-Za-z]','',raw).splitlines()
- outputs=[l[8:].strip() for l in lines if l.startswith('Output: ')]
- if not outputs:raise RuntimeError('No run Output path found')
- run=Path(outputs[-1]).resolve()
- if run.parent!=case.parent:raise RuntimeError('Run and supervisor must share a runs directory')
- rc=int((case/'exit.code').read_text()) if (case/'exit.code').exists() else None
  metric_lines=[(i+1,l) for i,l in enumerate(lines) if 'training/global_step:' in l]
  metrics={k:float(v) for k,v in re.findall(r'([A-Za-z0-9_/]+):(-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)',metric_lines[-1][1])} if metric_lines else {}
  rows=[]

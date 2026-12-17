@@ -30,7 +30,7 @@ def main():
             raise RuntimeError("Path escapes workspace: " + str(path))
         return path
 
-    source = checked(root / "vllm-ascend/vllm_ascend/device_allocator/camem.py")
+    source = checked(root / "code/vllm-ascend/vllm_ascend/device_allocator/camem.py")
     artifacts = checked(root / "artifacts")
     artifacts.mkdir(exist_ok=True)
     backup = checked(artifacts / "camem-pageable.before.py")

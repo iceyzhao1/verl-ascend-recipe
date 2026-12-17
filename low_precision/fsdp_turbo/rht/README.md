@@ -31,11 +31,13 @@ see [validation results and limits](VALIDATION.md).
 Use the Python interpreter from the prepared venv and the normal training UID.
 All source realpaths and the venv must remain inside `WORK_DIR`. This installer
 checks exact supported source hashes, backs up the existing files, syntax-checks
-every edit and records `artifacts/rht-install.json`. It installs no dependencies.
+every edit and records `artifacts/rht-install.json`. It links the venv directly to this Git checkout. Keep the RHT branch checked out and restart workers after updates.
 
 ```bash
-source "$WORK_DIR/enable-env.sh"
-python /path/to/this/directory/install.py --workspace "$WORK_DIR"
+export WORK_DIR=/home/z00912822/fsdp-workspace
+source "$WORK_DIR/scripts/env/enable-env.sh"
+rht="$WORK_DIR/code/verl-ascend-recipe/low_precision/fsdp_turbo/rht"
+python "$rht"/install.py --workspace "$WORK_DIR"
 ```
 
 The supported hashes correspond to the recipe's pinned dependencies plus its
@@ -52,10 +54,12 @@ hashes; restoring archives its manifest so installation can be repeated.
 
 ```bash
 export A5_RHT_ENABLE=1 A5_RHT_WORKSPACE="$WORK_DIR"
-python /path/to/this/directory/test_reference.py --device npu:0
+python -c 'import a5_rht; print(a5_rht.__file__)'
+python "$rht"/test_reference.py
 ```
 
-Checks include original-coordinate gradients with a quantization-free CPU
+The default test runs on CPU. Add `--device npu:0` only for an allocated device.
+Combined checks include original-coordinate gradients with a quantization-free CPU
 reference, real-NPU QDQ references, independent per-expert matmul comparisons,
 empty experts, token tails, module conversion, export, and rollout hooks.
 The reference tests do not demonstrate model quality or multi-step stability.
@@ -65,9 +69,17 @@ The reference tests do not demonstrate model quality or multi-step stability.
 Inside the prepared container as the normal training user:
 
 ```bash
-WORK_DIR=/absolute/personal/workspace bash /path/to/this/directory/run.sh \
-  /absolute/personal/workspace/launch/launch-a5-qwen3-mxfp8.sh smoke
+entry="$WORK_DIR/scripts/run_A5_184_qwen3_30b_a3b_fsdp_turbo_mxfp8w8a8_mxfp8w8a8_rht_fdw_gsm8k_smoke.sh"
+bash "$rht/run.sh" "$entry" config
 ```
+
+Use the target machine's prepared entry. The entry sets the RHT flags and Ray
+environment. Both wrappers require an explicit action. Only `run` launches work.
+For a fresh supervised training smoke, use `supervise.sh` with the same arguments.
+It requires a new output directory under `outputs/` and defaults to a timeout of
+1800 seconds. Set `A5_RHT_TIMEOUT_SECONDS` to change it. The supervisor writes
+`supervisor.log` and `supervisor.exit` at the experiment root. Training logs
+remain under `logs/<session>/`. Set `case_dir` to the printed output path.
 
 Each worker reports first-use `A5_RHT_EXEC` markers. `A5_RHT_EVIDENCE_DIR`
 stores process-level branch counts on clean interpreter shutdown; forced-killed
@@ -84,7 +96,7 @@ prints the HTML path; report failures do not change the training exit code.
 For a different base launcher, explicitly enable `trainer.rollout_data_dir`.
 
 ```bash
-python /path/to/this/directory/rollout_report.py --case /path/to/supervised-run
+python "$rht"/rollout_report.py --case "$case_dir"
 ```
 
 If Reference initialization fails specifically at FSDP `pin_memory()` with
@@ -104,13 +116,10 @@ backup with `pin_memory=True`, this pinned stack supports a separate opt-in
 compatibility patch:
 
 ```bash
-python /path/to/this/directory/install_host_offload.py --workspace "$WORK_DIR"
-A5_CAMEM_PIN_MEMORY=0 WORK_DIR="$WORK_DIR" bash /path/to/this/directory/run.sh \
-  "$WORK_DIR/launch/launch-a5-qwen3-mxfp8.sh" smoke \
-  ++actor_rollout_ref.ref.fsdp_config.turbo_config.distributed.fsdp_plan.pin_memory=False \
-  '++ray_kwargs.ray_init.runtime_env.env_vars.A5_CAMEM_PIN_MEMORY="0"'
+python "$rht"/install_host_offload.py --workspace "$WORK_DIR"
 ```
 
+Set `A5_CAMEM_PIN_MEMORY=0` in the entry and in Ray worker environment variables.
 Both the launcher environment and Ray worker environment must receive the
 switch. The patch defaults to upstream pinned allocation unless explicitly
 disabled. It preserves weight backup/restore and CPU offload; only host memory
@@ -123,7 +132,7 @@ After the supervised run exits, collect its result using the matching Ray
 session log directory (do not mix in logs from earlier runs):
 
 ```bash
-python /path/to/this/directory/collect.py --case /path/to/supervised-run \
+python "$rht"/collect.py --case "$case_dir" \
   --ray-log-dir /path/to/matching-ray-session/logs
 ```
 
@@ -135,11 +144,11 @@ These checks establish a functional smoke result, not model-quality parity.
 ## Roll back
 
 ```bash
-python /path/to/this/directory/install.py --workspace "$WORK_DIR" --restore
+python "$rht"/install.py --workspace "$WORK_DIR" --restore
 ```
 
 Restore first verifies installed and backup hashes to avoid overwriting unrelated
-changes. The inert runtime module/.pth may remain; restored source has no hooks.
+changes. The Git checkout and .pth remain; restored source has no hooks.
 Do not enable RHT in a baseline run.
 
 ## Performance and validation limits

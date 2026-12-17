@@ -39,7 +39,7 @@
 | `verl/verl/utils/qat/ascend_modelslim.py` | `_export_weight`：在原权重量化前，生成临时旋转权重 |
 | `vllm-ascend/vllm_ascend/quantization/methods/w8a8/w8a8_mxfp8.py` | Dense/MoE 的激活量化前旋转，并拆开需要插入 RHT 的 SwiGLU 量化路径 |
 
-本地正式工作副本是当前项目下的 `rht/repo/`，没有在旧的 `D:/MyProjects/verl-ascend-recipe` 工作副本里修改实现。远端运行模块位于个人 `fsdp-workspace/rht-runtime/a5_rht.py`。
+184 直接加载 `$WORK_DIR/code/verl-ascend-recipe/low_precision/fsdp_turbo/rht/a5_rht.py`。
 
 ## 3. 训练端：三次乘法，各自准备旋转输入
 

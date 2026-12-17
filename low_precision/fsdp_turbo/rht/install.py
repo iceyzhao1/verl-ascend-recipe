@@ -3,7 +3,7 @@
 No dependencies are installed. All paths, backups and .pth files stay inside
 the explicitly supplied workspace. Refuse unknown source rather than guessing.
 """
-import argparse,ast,hashlib,json,os,shutil,sysconfig,time
+import argparse,ast,hashlib,json,os,sysconfig,time
 from pathlib import Path
 
 SOURCES={
@@ -45,56 +45,104 @@ def transform(name,s):
  raise RuntimeError(name)
 
 def main():
- parser=argparse.ArgumentParser();parser.add_argument('--workspace',required=True);parser.add_argument('--restore',action='store_true');args=parser.parse_args()
- root=Path(args.workspace)
- if root.resolve()!=root:raise RuntimeError('Workspace must be an absolute canonical path')
- def checked(p):
-  p=p.resolve()
-  if not p.is_relative_to(root):raise RuntimeError('Path escapes workspace: '+str(p))
-  return p
- manifest=checked(root/'artifacts/rht-install.json')
- if args.restore:
-  state=json.loads(manifest.read_text())
-  for r in state['files']:
-   p=checked(root/r['name']);backup=checked(Path(r['backup']))
-   if hashlib.sha256(p.read_bytes()).hexdigest()!=r['after']:raise RuntimeError('Modified after RHT install: '+str(p))
-   if hashlib.sha256(backup.read_bytes()).hexdigest()!=r['before']:raise RuntimeError('Backup mismatch')
-  for r in state['files']:shutil.copyfile(r['backup'],checked(root/r['name']))
-  manifest.rename(manifest.with_name('rht-install.restored-'+time.strftime('%Y%m%d-%H%M%S')+'.json'))
-  print('RHT_HOOKS_RESTORED');return
- if manifest.exists():
-  state=json.loads(manifest.read_text())
-  if all(hashlib.sha256(checked(root/r['name']).read_bytes()).hexdigest()==r['after'] for r in state['files']):
-   runtime_file=checked(root/'rht-runtime/a5_rht.py')
-   incoming=Path(__file__).with_name('a5_rht.py').read_bytes()
-   desired=hashlib.sha256(incoming).hexdigest()
-   actual=hashlib.sha256(runtime_file.read_bytes()).hexdigest()
-   if actual!=state.get('runtime_sha256',desired):raise RuntimeError('Runtime changed outside installer')
-   if actual!=desired:
-    backup=checked(root/'artifacts'/('rht-runtime-before-'+time.strftime('%Y%m%d-%H%M%S')+'.py'))
-    shutil.copyfile(runtime_file,backup)
-    runtime_file.write_bytes(incoming)
-   state['runtime_sha256']=desired
-   manifest.write_text(json.dumps(state,indent=2))
-   print('RHT_HOOKS_ALREADY_INSTALLED');return
-  raise RuntimeError('Existing manifest differs; inspect before reinstall')
- edits=[]
- for name,expected in SOURCES.items():
-  p=checked(root/name);raw=p.read_bytes()
-  if hashlib.sha256(raw).hexdigest()!=expected:raise RuntimeError('Unsupported source hash: '+name)
-  new=transform(name,raw.decode());ast.parse(new);edits.append((name,p,raw,new.encode()))
- purelib=checked(Path(sysconfig.get_path('purelib')))
- runtime=checked(root/'rht-runtime');runtime.mkdir(exist_ok=True)
- shutil.copyfile(Path(__file__).with_name('a5_rht.py'),runtime/'a5_rht.py')
- (purelib/'a5-rht-runtime.pth').write_text(str(runtime)+'\n')
- artifacts=checked(root/'artifacts');artifacts.mkdir(exist_ok=True)
- stamp=time.strftime('%Y%m%d-%H%M%S');rows=[]
- for name,p,old,new in edits:
-  backup=checked(artifacts/('rht-before-'+stamp+'-'+name.replace('/','__')));backup.write_bytes(old)
-  rows.append({'name':name,'before':hashlib.sha256(old).hexdigest(),'after':hashlib.sha256(new).hexdigest(),'backup':str(backup)})
- # All hashes and syntax have been checked before the first source edit.
- for name,p,old,new in edits:
-  temp=checked(p.with_name(p.name+'.rht-tmp'));temp.write_bytes(new);temp.chmod(p.stat().st_mode & 0o777);os.replace(temp,p)
- manifest.write_text(json.dumps({'files':rows,'runtime':str(runtime),'runtime_sha256':hashlib.sha256((runtime/'a5_rht.py').read_bytes()).hexdigest(),'format':'original-coordinates-v1'},indent=2))
- print('RHT_HOOKS_INSTALLED',manifest)
-if __name__=='__main__':main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--workspace', required=True)
+    parser.add_argument('--restore', action='store_true')
+    args = parser.parse_args()
+    root = Path(args.workspace)
+    if root.resolve() != root or not root.is_absolute():
+        raise RuntimeError('Workspace must be an absolute canonical path')
+
+    def checked(path):
+        if path.resolve() != path or not path.is_relative_to(root):
+            raise RuntimeError('Unexpected path or symlink: ' + str(path))
+        return path
+
+    def digest(data):
+        return hashlib.sha256(data).hexdigest()
+
+    def replace(path, data):
+        import tempfile
+        mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            tmp.write(data)
+        temp = Path(tmp.name)
+        try:
+            temp.chmod(mode)
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    runtime = checked(root/'code/verl-ascend-recipe/low_precision/fsdp_turbo/rht')
+    if Path(__file__).resolve().parent != runtime:
+        raise RuntimeError('Run the installer from the workspace recipe checkout')
+    module = checked(runtime/'a5_rht.py')
+    purelib = checked(Path(sysconfig.get_path('purelib')))
+    if not purelib.is_relative_to(root/'.venv'):
+        raise RuntimeError('Use the workspace virtual environment')
+    pth = checked(purelib/'a5-rht-runtime.pth')
+    artifacts = checked(root/'artifacts')
+    manifest = checked(artifacts/'rht-install.json')
+    sources = {'code/'+name: value for name, value in SOURCES.items()}
+    edits = []
+    if manifest.exists():
+        state = json.loads(manifest.read_text())
+        rows = state['files']
+        if len(rows) != len(sources) or {row['name'] for row in rows} != set(sources):
+            raise RuntimeError('Unexpected hook paths in manifest')
+        for row in rows:
+            path = checked(root/row['name'])
+            backup = checked(Path(row['backup']))
+            original = backup.read_bytes()
+            if backup.parent != artifacts or digest(original) != sources[row['name']] or digest(original) != row['before']:
+                raise RuntimeError('Backup mismatch: ' + str(backup))
+            if digest(path.read_bytes()) != row['after']:
+                raise RuntimeError('Installed source changed: ' + str(path))
+            edits.append((path, original))
+        if args.restore:
+            for path, original in edits:
+                replace(path, original)
+            manifest.rename(artifacts/f'rht-install.restored-{time.time_ns()}.json')
+            print('RHT_HOOKS_RESTORED')
+            return
+        edits.clear()
+        status = 'RHT_HOOKS_ALREADY_INSTALLED'
+    else:
+        if args.restore:
+            raise RuntimeError('No RHT installation manifest')
+        rows = []
+        stamp = time.time_ns()
+        for name, expected in sources.items():
+            path = checked(root/name)
+            raw = path.read_bytes()
+            if digest(raw) != expected:
+                raise RuntimeError('Unsupported source hash: ' + name)
+            new = transform(name, raw.decode()).encode()
+            ast.parse(new)
+            backup = artifacts/('rht-before-'+str(stamp)+'-'+name.replace('/', '__'))
+            rows.append(dict(name=name, before=expected, after=digest(new), backup=str(backup)))
+            edits.append((path, new))
+        status = 'RHT_HOOKS_INSTALLED'
+
+    module_bytes = module.read_bytes()
+    ast.parse(module_bytes)
+    link = (str(runtime)+'\n').encode()
+    if pth.exists() and pth.read_bytes() != link:
+        raise RuntimeError('Inspect existing module search path: ' + str(pth))
+    state = dict(files=rows, runtime=str(runtime), runtime_sha256=digest(module_bytes),
+                 format='original-coordinates-v1')
+    artifacts.mkdir(exist_ok=True)
+    if edits:
+        for row, (path, _) in zip(rows, edits):
+            with Path(row['backup']).open('xb') as backup:
+                backup.write(path.read_bytes())
+        for path, new in edits:
+            replace(path, new)
+    if not pth.exists():
+        replace(pth, link)
+    if not manifest.exists() or json.loads(manifest.read_text()) != state:
+        replace(manifest, json.dumps(state, indent=2).encode())
+    print(status, module)
+
+if __name__ == '__main__':
+    main()

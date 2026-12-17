@@ -96,7 +96,7 @@ details summary{cursor:pointer;line-height:1.6}pre{font:14px/1.8 system-ui,"Micr
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     location = parser.add_mutually_exclusive_group(required=True)
-    location.add_argument("--case", help="Completed supervisor directory with console.log and exit.code")
+    location.add_argument("--case", help="Completed supervised smoke output directory")
     location.add_argument("--input", help="A saved rollout JSONL file")
     parser.add_argument("--output", help="HTML path; with --input only")
     parser.add_argument("--run-id", help="Explicit source run label; with --input only")
@@ -106,13 +106,16 @@ def main():
             parser.error("--output/--run-id require --input")
         case = Path(args.case).resolve()
         exit_code = int((case / "exit.code").read_text())
-        lines = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", (case / "console.log").read_text(errors="replace")).splitlines()
-        outputs = [line[8:].strip() for line in lines if line.startswith("Output: ")]
-        if not outputs:
-            raise ValueError("No Output run path in supervisor log")
-        run = Path(outputs[-1]).resolve()
-        if run.parent != case.parent:
-            raise ValueError("Run must share the supervisor's runs directory")
+        if (case / "supervisor.exit").is_file():
+            run = case
+        else:
+            lines = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", (case / "console.log").read_text(errors="replace")).splitlines()
+            outputs = [line[8:].strip() for line in lines if line.startswith("Output: ")]
+            if not outputs:
+                raise ValueError("No Output run path in supervisor log")
+            run = Path(outputs[-1]).resolve()
+            if run.parent != case.parent:
+                raise ValueError("Run must share the supervisor's runs directory")
         directory = run / "rollouts"
         if directory.resolve() != directory:
             raise ValueError("Rollout directory must not redirect outside the run")
