@@ -95,3 +95,9 @@ bash ../verl-ascend-recipe/low_precision/fsdp_turbo/examples/Qwen3.5-35B-A3B/run
 | `verl-fsdp-turbo.patch` | verl | FSDP rollout 权重量化、可选的 MXFP8 HF 导出、权重名映射、GDN repack 及 ModelSlim 专家查表（前置公共层 `verl.patch`） |
 
 rollout 同步时由 Actor 侧 ModelSlim exporter 生成 FP8 权重和 scale，接收端加载后恢复推理布局。`_export_weight()` 沿用公共补丁中的 PR #8511 实现：直接量化输入权重，并按逻辑分组数截取 scale。
+
+## 可选：未融合 RHT 参考实现
+
+本分支的 [RHT 说明](rht/README.md) 提供显式开关控制的32元素分块旋转：在真实MXFP8量化前分别处理Dense/MoE的Fprop、Dgrad和Wgrad，并对接发送端权重导出和vLLM激活路径。原始参数保持原坐标，未新增融合内核；不开启开关时保留原执行路径。
+
+这是基于固定版本的实验性迁移，须先运行单层数值测试，再验证完整模型、跨步权重同步与多步稳定性。单层测试通过不代表已证明精度收益或端到端提速，安装步骤与回退方法见上述说明。

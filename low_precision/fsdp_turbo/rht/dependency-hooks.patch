@@ -1,0 +1,124 @@
+--- a/torchao-ascend/torchao_npu/features/training/mxfp8/config.py
++++ b/torchao-ascend/torchao_npu/features/training/mxfp8/config.py
+@@ -256,21 +256,27 @@
+             except (AttributeError, TypeError):
+                 pass
+ 
+-        y = mxfp8_linear_mod.mx_mm.apply(
+-            x,
+-            w,
+-            config.get_key_dtype("inputs"),
+-            config.get_key_dtype("weight"),
+-            config.get_key_dtype("grads"),
+-            32,
+-            KernelPreference.AUTO,
+-            None,
+-            None,
+-            ScaleCalculationMode.FLOOR,
+-            False,
+-            module if is_lp_ag else None,  # weight_owner
+-            quant_mode,
+-        )
++        if __import__('os').environ.get('A5_RHT_ENABLE') == '1':
++            from a5_rht import dense
++            if quant_mode != 'jit_quant':
++                raise ValueError('RHT currently requires jit_quant')
++            y = dense(x, w)
++        else:
++            y = mxfp8_linear_mod.mx_mm.apply(
++                x,
++                w,
++                config.get_key_dtype("inputs"),
++                config.get_key_dtype("weight"),
++                config.get_key_dtype("grads"),
++                32,
++                KernelPreference.AUTO,
++                None,
++                None,
++                ScaleCalculationMode.FLOOR,
++                False,
++                module if is_lp_ag else None,  # weight_owner
++                quant_mode,
++            )
+         if module.bias is not None:
+             y = y + module.bias
+ 
+--- a/torchao-ascend/torchao_npu/features/training/mxfp8/mx_gmm.py
++++ b/torchao-ascend/torchao_npu/features/training/mxfp8/mx_gmm.py
+@@ -114,6 +114,9 @@
+         grad_enabled: Whether gradients are enabled.
+         group_list_type: 0=cumsum, 1=counts.
+     """
++    if __import__('os').environ.get('A5_RHT_ENABLE') == '1':
++        from a5_rht import grouped
++        return grouped(x, weight, group_list, config, grad_enabled, group_list_type, weight_owner, weight_attr)
+     x_fp8, x_scale = dynamic_mx_quant(x, axis=-1, dst_type=config.get_key_dtype("inputs"))
+     x_fp8 = view_as_n_dim(x_fp8, 2)
+ 
+--- a/verl/verl/utils/qat/ascend_modelslim.py
++++ b/verl/verl/utils/qat/ascend_modelslim.py
+@@ -81,6 +81,9 @@
+     def _export_weight(name: str, weight: torch.Tensor) -> Iterator[tuple[str, torch.Tensor]]:
+         import torch_npu
+ 
++        if __import__('os').environ.get('A5_RHT_ENABLE') == '1':
++            from a5_rht import export_weight
++            weight = export_weight(weight)
+         quantized, scale = torch_npu.npu_dynamic_mx_quant(weight, axis=-1, dst_type=torch.float8_e4m3fn)
+         groups = (weight.shape[-1] + 31) // 32
+         yield name, quantized
+--- a/vllm-ascend/vllm_ascend/quantization/methods/w8a8/w8a8_mxfp8.py
++++ b/vllm-ascend/vllm_ascend/quantization/methods/w8a8/w8a8_mxfp8.py
+@@ -97,6 +97,9 @@
+         prefix_padding, suffix_padding = vars(layer).get("mxfp8_tp_padding", (0, 0))
+         if prefix_padding or suffix_padding:
+             x = F.pad(x, (prefix_padding, suffix_padding), mode="constant", value=0)
++        if __import__('os').environ.get('A5_RHT_ENABLE') == '1':
++            from a5_rht import rollout_input
++            x = rollout_input(x, 'rollout_linear')
+         return torch_npu.npu_dynamic_mx_quant(
+             x,
+             dst_type=torch.float8_e4m3fn,
+@@ -192,6 +195,9 @@
+             quantized_x, pertoken_scale = x
+             output_dtype = torch.bfloat16
+         else:
++            if __import__('os').environ.get('A5_RHT_ENABLE') == '1':
++                from a5_rht import rollout_input
++                x = rollout_input(x, 'rollout_single_group')
+             quantized_x, pertoken_scale = torch_npu.npu_dynamic_mx_quant(
+                 x,
+                 dst_type=torch.float8_e4m3fn,
+@@ -418,6 +424,9 @@
+         if topk_weights is None or topk_ids is None:
+             raise RuntimeError("topk_weights and topk_ids must be set before fused MoE execution.")
+ 
++        if __import__('os').environ.get('A5_RHT_ENABLE') == '1':
++            from a5_rht import rollout_input
++            x = rollout_input(x, 'rollout_moe_input')
+         moe_comm_method = _EXTRA_CTX.moe_comm_method
+         return moe_comm_method.fused_experts(
+             fused_experts_input=build_fused_experts_input(
+@@ -700,6 +709,12 @@
+         return [getattr(layer, name)]
+ 
+     def apply_gmm1_act_quant(self, mlp_compute_input: MoEMlpComputeInput):
++        if __import__('os').environ.get('A5_RHT_ENABLE') == '1':
++            from a5_rht import mark
++            mark('rollout_unfused_swiglu')
++            intermediate = self.apply_gmm1(mlp_compute_input)
++            activation = torch_npu.npu_swiglu(intermediate, dim=-1)
++            return self.apply_act_quant(mlp_compute_input, activation)
+         hidden_states = mlp_compute_input.hidden_states
+         hidden_states, pertoken_scale = self._quant_hidden_states(hidden_states, mlp_compute_input.dynamic_scale)
+         layer = mlp_compute_input.layer
+@@ -746,6 +761,9 @@
+         return hidden_states
+ 
+     def apply_act_quant(self, mlp_compute_input: MoEMlpComputeInput, hidden_states: torch.Tensor):
++        if __import__('os').environ.get('A5_RHT_ENABLE') == '1':
++            from a5_rht import rollout_input
++            hidden_states = rollout_input(hidden_states, 'rollout_moe_down')
+         hidden_states, dynamic_scale = torch_npu.npu_dynamic_mx_quant(
+             hidden_states, dst_type=self.act_quant_type, scale_alg=get_dynamic_mx_quant_scale_alg()
+         )
